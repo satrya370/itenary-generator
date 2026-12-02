@@ -235,7 +235,11 @@ async function main() {
       highlights: [...document.querySelectorAll<HTMLInputElement>('[data-field-path="activity.highlights[]"]')].map((item) => item.value),
       dayFields: document.querySelectorAll('[data-field-path="days[].title"]').length
     }));
-    assert.deepEqual(activityFields, { duration: '180', category: 'water', sessions: ['08:00', '13:00'], highlights: ['Jeram grade II-III', 'Pemandangan tebing hijau', 'Makan siang buffet termasuk'], dayFields: 0 });
+    assert.deepEqual(activityFields, { duration: '180', category: 'Air', sessions: ['08:00', '13:00'], highlights: ['Jeram grade II-III', 'Pemandangan tebing hijau', 'Makan siang buffet termasuk'], dayFields: 0 }, 'the editor shows the localized activity category label');
+    const activityItem = (await app.inject({ url: '/api/v1/itineraries?limit=200' })).json().items.find((item: { id: string; title: string }) => item.title === 'Rafting Sungai Ayung');
+    assert.ok(activityItem, 'activity import is saved');
+    const savedActivity = await app.inject({ url: `/api/v1/itineraries/${activityItem.id}` });
+    assert.equal(savedActivity.json().draftContent.activity.category, 'water', 'the saved draft retains the canonical activity category');
     assert.equal(await itineraryCount(), start + 3, 'activity import created one more draft');
     report.activityImport = true;
 

@@ -424,6 +424,41 @@ test('apply fails closed before provider dispatch when retained text differs fro
   assert.equal((await app.inject({ url: '/api/v1/itineraries' })).json().items.length, 0);
 });
 
+test('review-only import decisions preserve overwrite undo and reconcile manual coverage', async (t) => {
+  const app = await fixture(t, double([], 'missing').extractor);
+  const existing = (await app.inject({ method: 'POST', url: '/api/v1/itineraries', headers, payload: { mode: 'full_day' } })).json();
+  const sourceId = await source(app, 'Trip Bali\nPickup area: Hotel Senggigi');
+  const operationId = op();
+  const applied = (await apply(app, sourceId, { operationId, target: 'overwrite', itineraryId: existing.id, expectedRevision: existing.revision, outputLanguage: 'id' })).json();
+  const resolve = await app.inject({ method: 'POST', url: `/api/v1/imports/operations/${operationId}/resolve`, headers, payload: {
+    expectedRevision: applied.itinerary.revision, candidateId: 'label-1', action: 'select', target: 'meeting.place'
+  } });
+  assert.equal(resolve.statusCode, 200, resolve.body);
+  assert.equal(resolve.json().itinerary.revision, applied.itinerary.revision + 1);
+  assert.equal(resolve.json().report.review.unknownLabels[0].status, 'resolved');
+  assert.equal(resolve.json().report.coverage.manualMapped, 1);
+  assert.equal(resolve.json().report.coverage.pending, 0);
+  assert.equal(resolve.json().report.review.pendingUnits.filter((unit: { status: string }) => unit.status === 'pending').length, 0);
+  assert.equal(resolve.json().report.review.pendingUnits[0].status, 'manual_mapped');
+  assert.equal(resolve.json().report.review.unsupported, 0);
+  const ignoredNoChange = await app.inject({ method: 'POST', url: `/api/v1/imports/operations/${operationId}/resolve`, headers, payload: {
+    expectedRevision: resolve.json().itinerary.revision, candidateId: 'label-1', action: 'ignore'
+  } });
+  assert.equal(ignoredNoChange.statusCode, 409, 'a completed decision cannot be applied twice');
+
+  const secondSource = await source(app, 'Trip Lombok\nPickup area: Hotel Senggigi');
+  const secondOp = op();
+  const secondApply = (await apply(app, secondSource, { operationId: secondOp, target: 'overwrite', itineraryId: existing.id, expectedRevision: resolve.json().itinerary.revision, outputLanguage: 'id' })).json();
+  const ignored = await app.inject({ method: 'POST', url: `/api/v1/imports/operations/${secondOp}/resolve`, headers, payload: {
+    expectedRevision: secondApply.itinerary.revision, candidateId: 'label-1', action: 'ignore'
+  } });
+  assert.equal(ignored.statusCode, 200, ignored.body);
+  assert.equal(ignored.json().itinerary.revision, secondApply.itinerary.revision);
+  assert.equal(ignored.json().report.coverage.ignored, 1);
+  const undone = await app.inject({ method: 'POST', url: `/api/v1/imports/operations/${secondOp}/undo`, headers, payload: { expectedRevision: ignored.json().itinerary.revision } });
+  assert.equal(undone.statusCode, 200, undone.body);
+});
+
 test('PDF apply does not dispatch or save facts when its layout evidence is missing', async (t) => {
   const d = double([JSON.stringify({ summary: { value: 'Made up', quote: 'Made up' } })]);
   const app = await fixture(t, d.extractor);

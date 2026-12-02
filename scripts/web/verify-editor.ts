@@ -43,6 +43,7 @@ async function main() {
   page.on('dialog', dialog => dialog.accept());
 
   const sel = (fieldPath: string) => `[data-field-path="${fieldPath}"]`;
+  const valueSel = (fieldPath: string) => `${sel(fieldPath)}:not(input[type="checkbox"]):not(input[type="radio"])`;
   async function set(fieldPath: string, value: string, index = 0) {
     await page.evaluate(({ selector, value, index }) => {
       const element = document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(selector)[index];
@@ -50,9 +51,9 @@ async function main() {
       const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : element instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
       Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(element, value);
       element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
-    }, { selector: sel(fieldPath), value, index });
+    }, { selector: valueSel(fieldPath), value, index });
   }
-  const values = (fieldPath: string) => page.evaluate(selector => [...document.querySelectorAll<HTMLInputElement>(selector)].map(element => element.value), sel(fieldPath));
+  const values = (fieldPath: string) => page.evaluate(selector => [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(selector)].map(element => element.value), valueSel(fieldPath));
   const count = (selector: string) => page.evaluate(selector => document.querySelectorAll(selector).length, selector);
   async function clickButton(text: string, index = 0) {
     const found = await page.evaluate(({ text, index }) => {

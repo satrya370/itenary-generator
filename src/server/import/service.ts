@@ -408,11 +408,36 @@ export class ImportService {
         store.db.exec('ROLLBACK');
         return error(409, 'IMPORT_REVIEW_UNAVAILABLE', 'Operasi review sudah berubah; muat ulang.');
       }
-      const updated = store.updateItinerary(current.id, args.expectedRevision ?? current.revision, checked.value, current.languageContext, current.writingContext);
+      const contentChanged = JSON.stringify(checked.value) !== JSON.stringify(current.draftContent);
+      const updated = contentChanged
+        ? store.updateItinerary(current.id, args.expectedRevision ?? current.revision, checked.value, current.languageContext, current.writingContext)
+        : current;
       if (!updated) { store.db.exec('ROLLBACK'); return error(409, 'REVISION_CONFLICT', 'Draf sudah berubah sejak dibuka.'); }
       candidate.status = decision.action === 'ignore' ? 'ignored' : 'resolved';
       candidate.decision = decision;
       report.missingRequired = missingAfterImport(checked.value as WebItineraryContent);
+      const reviewUnits = Array.isArray(report.review.pendingUnits) ? report.review.pendingUnits as Array<Record<string, unknown>> : [];
+      const candidateLines = Array.isArray(candidate.lines) ? candidate.lines : [candidate.line];
+      const reviewStatus = decision.action === 'ignore' ? 'ignored' : 'manual_mapped';
+      let reconciled = 0;
+      for (const unit of reviewUnits) {
+        if (candidateLines.includes(unit.lineIndex) && unit.status === 'pending') {
+          unit.status = reviewStatus;
+          unit.reasonCode = decision.action === 'ignore' ? 'IMPORT_SOURCE_IGNORED' : 'IMPORT_SOURCE_MANUALLY_MAPPED';
+          reconciled++;
+        }
+      }
+      const coverage = report.coverage;
+      if (coverage && reconciled) {
+        coverage.manualMapped = Number(coverage.manualMapped ?? 0) + (decision.action === 'ignore' ? 0 : reconciled);
+        coverage.ignored = Number(coverage.ignored ?? 0) + (decision.action === 'ignore' ? reconciled : 0);
+        coverage.pending = reviewUnits.filter((unit) => unit.status === 'pending').length;
+        coverage.rejected = reviewUnits.filter((unit) => unit.status === 'rejected').length;
+        coverage.omitted = reviewUnits.filter((unit) => unit.status === 'omitted').length;
+        report.review.unsupported = Math.max(0, Number(report.review.unsupported ?? 0) - reconciled);
+        report.notes = (report.notes as string[]).filter((note) => !/unit sumber belum terpetakan ke draf dan perlu diperiksa/.test(note));
+        if (coverage.pending) report.notes.push(`${coverage.pending} unit sumber belum terpetakan ke draf dan perlu diperiksa.`);
+      }
       store.db.prepare('UPDATE import_operations SET report_json=?, updated_at=? WHERE operation_id=? AND workspace_id=?').run(JSON.stringify(report), new Date().toISOString(), operationId, store.workspaceId);
       store.db.exec('COMMIT');
       const { _replay, ...visibleReport } = report;

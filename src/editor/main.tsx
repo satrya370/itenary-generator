@@ -154,11 +154,19 @@ function App() {
     finally { recordsLoadingRef.current = false; if (request === recordsRequest.current) setRecordsLoading(false); }
   }
   async function refresh() {
-    const [context, nextProfile, , nextAssets] = await Promise.all([api.context(), api.profile(), refreshRecords(), api.assets()]);
+    const [context, nextProfile] = await Promise.all([api.context(), api.profile()]);
+    await refreshRecords();
     setCapabilities(context.capabilities);
     if (profileGeneration.current === profileSavedGeneration.current) setProfile(nextProfile);
     if (nextProfile?.profile && nextProfile.profile.setupCompleted !== true) setView('setup');
-    setAssets(nextAssets.items);
+    let cursor: string | null = null;
+    const loadedAssets: AssetDto[] = [];
+    do {
+      const page = await api.assets(cursor ?? undefined);
+      loadedAssets.push(...page.items);
+      cursor = page.nextCursor;
+    } while (cursor);
+    setAssets(loadedAssets);
   }
   useEffect(() => { refresh().then(() => setStatus('Engine tersambung')).catch(() => setStatus('Engine belum tersambung. Jalankan server lokal lalu muat ulang.')); }, []);
   useEffect(() => {
@@ -545,7 +553,14 @@ function App() {
   }
   async function uploadLogo(file: File) {
     setBusy(true);
-    try { const uploaded = await api.upload(file); setAssets(old => [uploaded, ...old]); setAgencyProfile({ ...agencyProfile(), agencyLogoAssetId: uploaded.id }); setStatus(`Logo tersimpan · ${uploaded.width}×${uploaded.height}`); }
+    try {
+      const uploaded = await api.upload(file);
+      setAssets(old => [uploaded, ...old.filter((asset) => asset.id !== uploaded.id)]);
+      profileGeneration.current++;
+      setProfileDirty(true);
+      setProfile((current) => current && { ...current, profile: { ...emptyProfile, ...(current.profile ?? {}), agencyLogoAssetId: uploaded.id } });
+      setStatus(`Logo tersimpan · ${uploaded.width}×${uploaded.height}`);
+    }
     catch (caught) { setStatus((caught as Error).message); }
     finally { setBusy(false); }
   }

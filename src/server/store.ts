@@ -167,7 +167,7 @@ export function runMigrations(db: DatabaseSync, context: MigrationContext, migra
   }
 }
 
-function encodeCursor(updatedAt: string, id: string) { return Buffer.from(`${updatedAt}|${id}`, 'utf8').toString('base64url'); }
+export function encodeCursor(updatedAt: string, id: string) { return Buffer.from(`${updatedAt}|${id}`, 'utf8').toString('base64url'); }
 function decodeCursor(cursor: string): { updatedAt: string; id: string } | null {
   const text = Buffer.from(cursor, 'base64url').toString('utf8');
   const split = text.indexOf('|');
@@ -246,9 +246,11 @@ export function openStore({ dataDir }: StoreOptions) {
     return { id, ...asset, createdAt };
   }
   function listAssets(cursor: string | null, limit: number) {
-    const rows = cursor
-      ? db.prepare('SELECT id,mime,bytes,width,height,filename,created_at FROM assets WHERE workspace_id=? AND id<? ORDER BY id DESC LIMIT ?').all(workspaceId, cursor, limit)
-      : db.prepare('SELECT id,mime,bytes,width,height,filename,created_at FROM assets WHERE workspace_id=? ORDER BY id DESC LIMIT ?').all(workspaceId, limit);
+    const position = cursor ? decodeCursor(cursor) : null;
+    if (cursor && !position) return [];
+    const rows = position
+      ? db.prepare('SELECT id,mime,bytes,width,height,filename,created_at FROM assets WHERE workspace_id=? AND (created_at<? OR (created_at=? AND id<?)) ORDER BY created_at DESC, id DESC LIMIT ?').all(workspaceId, position.updatedAt, position.updatedAt, position.id, limit)
+      : db.prepare('SELECT id,mime,bytes,width,height,filename,created_at FROM assets WHERE workspace_id=? ORDER BY created_at DESC, id DESC LIMIT ?').all(workspaceId, limit);
     return (rows as Array<Record<string, unknown>>).map((row) => ({ id: String(row.id), mime: String(row.mime), bytes: Number(row.bytes), width: Number(row.width), height: Number(row.height), filename: String(row.filename), createdAt: String(row.created_at) }));
   }
   function getAsset(id: string) {

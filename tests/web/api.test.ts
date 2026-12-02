@@ -163,6 +163,26 @@ test('uploads re-encoded supported image and serves private asset by opaque ID',
   assert.equal((await f.app.inject({ url: '/api/v1/assets/unknown' })).statusCode, 404);
 });
 
+test('asset pagination is stable, newest-first, and does not skip tied timestamps', async (t) => {
+  const f = await fixture(t);
+  const store = (f.app as any).store;
+  const createdAt = '2026-12-01T00:00:00.000Z';
+  for (let i = 1; i <= 51; i++) {
+    const id = `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+    store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?,?)').run(id, store.workspaceId, `${id}.png`, 'image/png', 1, 1, 1, `asset-${i}.png`, createdAt);
+  }
+  const first = (await f.app.inject({ url: '/api/v1/assets' })).json();
+  assert.equal(first.items.length, 50);
+  assert.ok(first.nextCursor);
+  const second = (await f.app.inject({ url: `/api/v1/assets?cursor=${encodeURIComponent(first.nextCursor)}` })).json();
+  assert.equal(second.items.length, 1);
+  assert.equal(second.nextCursor, null);
+  const ids = [...first.items, ...second.items].map((item: { id: string }) => item.id);
+  assert.equal(new Set(ids).size, 51);
+  assert.equal(ids[0], '00000000-0000-4000-8000-000000000051');
+  assert.equal(ids.at(-1), '00000000-0000-4000-8000-000000000001');
+});
+
 test('a stopped complete data-root copy restores draft, profile and asset references', async (t) => {
   const source = await mkdtemp(path.join(os.tmpdir(), 'itinerary-cp021-source-'));
   const backup = await mkdtemp(path.join(os.tmpdir(), 'itinerary-cp021-backup-'));

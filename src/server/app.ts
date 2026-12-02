@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { validateDraft } from '../contracts/validator.js';
 import type { ItineraryMode, LanguageContext } from '../contracts/types.js';
 import { createBlankDraft } from './draft.js';
-import { openStore } from './store.js';
+import { encodeCursor, openStore } from './store.js';
 import { renderSavedDraftPreview } from './preview.js';
 import { listPublishedVersions, publicationStatus, publishSavedRevision, readPublicOgImage, readPublicPage, recoverPublication, revokePublication } from './publication.js';
 import { loadOpenRouterCredential } from './ai/credentials.js';
@@ -260,8 +260,10 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
 
   app.get<{ Querystring: { cursor?: string; limit?: string } }>('/api/v1/assets', async (request) => {
     const limit = Math.max(1, Math.min(100, Number(request.query.limit) || 50));
-    const items = store.listAssets(request.query.cursor || null, limit);
-    return { items, nextCursor: items.length === limit ? items.at(-1)?.id || null : null };
+    const items = store.listAssets(request.query.cursor || null, limit + 1);
+    const page = items.slice(0, limit);
+    const last = page.at(-1);
+    return { items: page, nextCursor: items.length > limit && last ? encodeCursor(last.createdAt, last.id) : null };
   });
   app.post('/api/v1/assets', async (request, reply) => {
     const part = await request.file();
